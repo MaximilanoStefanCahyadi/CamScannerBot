@@ -21,13 +21,13 @@ async def ask_free_llm(prompt: str) -> str:
     if not LLM_API_KEY:
         return "LLM_API_KEY is not configured."
 
-    url = "https://openrouter.ai/api/v1/chat/completions"
+    url = "https://api.groq.com/openai/v1/chat/completions"
     headers = {
         "Authorization": f"Bearer {LLM_API_KEY}",
         "Content-Type": "application/json",
     }
     payload = {
-        "model": "openrouter/free",
+        "model": "openai/gpt-oss-20b",
         "messages": [{"role": "user", "content": prompt}],
     }
 
