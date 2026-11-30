@@ -2,6 +2,9 @@ import os
 import tempfile
 from contextlib import asynccontextmanager
 from pathlib import Path
+import cv2
+import numpy as np
+from PIL import Image, ImageOps
 
 import httpx
 from fastapi import FastAPI, Request, Response
@@ -38,13 +41,52 @@ async def ask_free_llm(prompt: str) -> str:
         return data["choices"][0]["message"]["content"]
 
 
-def clean_watermark(input_path: Path, output_path: Path) -> Path:
+def _load_upright_bgr(input_path: Path) -> np.ndarray:
+    """Loads an image, applies EXIF orientation if present, and returns BGR for OpenCV."""
+    with Image.open(input_path) as img:
+        upright = ImageOps.exif_transpose(img).convert("RGB")
+        rgb = np.array(upright)
+    return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+
+
+def remove_corner_watermark_image(
+    input_path: Path,
+    output_path: Path,
+    box_w_ratio: float = 0.28,
+    box_h_ratio: float = 0.08,
+) -> Path:
     """
-    Place your OpenCV / PyMuPDF watermark-removal logic here.
+    Cleans a watermark near the bottom-right corner of an upright image.
+    Tune `box_w_ratio` and `box_h_ratio` based on sample scans.
     """
-    output_path.write_bytes(input_path.read_bytes())
+    img = _load_upright_bgr(input_path)
+    h, w, _ = img.shape
+
+    x1 = max(0, int(w * (1.0 - box_w_ratio)))
+    y1 = max(0, int(h * (1.0 - box_h_ratio)))
+    x2 = w
+    y2 = h
+
+    # Create a mask covering the bottom-right corner box
+    mask = np.zeros((h, w), dtype=np.uint8)
+    mask[y1:y2, x1:x2] = 255
+
+    # Inpaint using surrounding pixels; TELEA works well for small corner stamps/text
+    cleaned = cv2.inpaint(img, mask, inpaintRadius=3, flags=cv2.INPAINT_TELEA)
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(output_path), cleaned)
     return output_path
 
+
+def clean_watermark(input_path: Path, output_path: Path) -> Path:
+    suffix = input_path.suffix.lower()
+    if suffix in {".jpg", ".jpeg", ".png", ".webp"}:
+        return remove_corner_watermark_image(input_path, output_path)
+
+    # Fallback for unsupported types or PDFs until PDF page rendering is added
+    output_path.write_bytes(input_path.read_bytes())
+    return output_path
 
 async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if update.message:
